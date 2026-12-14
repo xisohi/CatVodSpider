@@ -1,11 +1,12 @@
 {
-	"spider": "https://github.catvod.com/https://github.com/xisohi/CatVodSpider/raw/refs/heads/main/jar/custom_spider.jar;md5;b1f1bbf425b2f91d5f7b3787ddd61974",
+	"spider": "https://github.catvod.com/https://github.com/xisohi/CatVodSpider/raw/refs/heads/main/jar/custom_spider.jar;md5;94dd1f21300849aef9b9f523874f4c5d",
 	"wallpaper": "http://lcjly.cn/tupian",
 	"sites": [
 		{"key": "Douban","name": "豆瓣 | 仅推荐","type": 3,"api": "csp_Douban","searchable": 0,"filterable": 1},
 		{"key": "Xb6v","name": "新版6V | 视频","type": 3,"api": "csp_Xb6v","searchable": 1,"filterable": 1},
 		{"key": "TvDy","name": "电影天堂 | 影视","type": 3,"api": "csp_TvDy","searchable": 1,"filterable": 1},
 		{"key": "Guazi","name": "瓜子","type": 3,"api": "csp_Guazi","searchable": 1,"filterable": 1},
+		{"key": "Keke","name": "可可影视","type": 3,"api": "csp_Keke","searchable": 1,"filterable": 0},
 		{"key": "JinPai","name": "金牌","type": 3,"api": "csp_JinPai","searchable": 1,"filterable": 1},
 		{"key": "NongMin","name": "农民","type": 3,"api": "csp_NongMin","searchable": 1,"filterable": 1},
 		{"key": "JianPian","name": "荐片 | 视频","type": 3,"api": "csp_JianPian","searchable": 1,"filterable": 1},
