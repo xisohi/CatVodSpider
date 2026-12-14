@@ -4,65 +4,75 @@ import com.github.catvod.crawler.Spider;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.jsoup.Jsoup;
-import org.jsoup.nodes.Document;
-import org.jsoup.nodes.Element;
-import org.jsoup.select.Elements;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.net.URLEncoder;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
-import okhttp3.ConnectionSpec;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-
 /**
  * 可可影视（迁移自 E:\GitHub\XHYSosc\py\可可影视.py）
- * 纯 HTTP + HTML 解析，无 JS / 无本地代理；输出直接拼 JSON，
- * 不依赖宿主是否内置 bean.Vod / bean.Result / bean.Class。
+ *
+ * 运行环境约束：宿主 jar 里只有 com.github.catvod.crawler.*，
+ * 宿主 APK 不带 org.jsoup、不带 bean 包，因此本类只使用
+ * JDK 自带的 HttpURLConnection + 正则解析 + org.json 手工拼 JSON，
+ * 不使用 jsoup / okhttp / bean，保证 Android 4.4+ 与任意 TVBox 分支都能跑。
  */
 public class Keke extends Spider {
 
     private static final String SITE = "https://103.51.147.112:51120";
     private static final String RES_HOST = "https://vres.zyxpedu.com";
     private static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
-    private static final String MARK = "\u661F\u6CB3"; // 原脚本保留的站点标识
+    private static final String MARK = "\u661F\u6CB3";
 
-    private static final Pattern P_TITLE = Pattern.compile("<title>(.+?)</title>", Pattern.DOTALL);
-    private static final Pattern P_OG_IMG = Pattern.compile("<meta\\s+property=\"og:image\"\\s+content=\"([^\"]+)\"");
-    private static final Pattern P_DESC = Pattern.compile("<meta\\s+name=\"description\"\\s+content=\"([^\"]+)\"");
+    private static final Pattern P_TOKEN = Pattern.compile("name=\"t\" value=\"([^\"]+)\"");
+    private static final Pattern P_HREF = Pattern.compile("href=\"(/detail/(\\d+)\\.html)\"");
+    private static final Pattern P_TITLE_ITEM = Pattern.compile("class=\"v-item-title\"[^>]*>([^<]+)<");
+    private static final Pattern P_TITLE_SEARCH = Pattern.compile("alt=\"([^\"]+)\"");
+    private static final Pattern P_DATA_ORIGIN = Pattern.compile("data-original=\"([^\"]+)\"");
+    private static final Pattern P_NOTE = Pattern.compile("class=\"v-item-bottom\"[^>]*>[\\s\\S]{0,200}?<span[^>]*>([^<]*)<");
+    private static final Pattern P_PAGE_TITLE = Pattern.compile("<title>(.+?)</title>", Pattern.DOTALL);
+    private static final Pattern P_OG_IMG = Pattern.compile("<meta[^>]+property=\"og:image\"[^>]+content=\"([^\"]+)\"");
+    private static final Pattern P_OG_IMG2 = Pattern.compile("<meta[^>]+content=\"([^\"]+)\"[^>]+property=\"og:image\"");
+    private static final Pattern P_DESC = Pattern.compile("<meta[^>]+name=\"description\"[^>]+content=\"([^\"]+)\"");
     private static final Pattern P_EP1 = Pattern.compile("<a[^>]+href=\"(/play/\\d+-(\\d+)-(\\d+)\\.html)\"[^>]+class=\"episode-item\"[^>]*>(.*?)</a>", Pattern.DOTALL);
     private static final Pattern P_EP2 = Pattern.compile("<a[^>]+class=\"episode-item\"[^>]+href=\"(/play/\\d+-(\\d+)-(\\d+)\\.html)\"[^>]*>(.*?)</a>", Pattern.DOTALL);
     private static final Pattern P_LABEL = Pattern.compile("class=\"source-item-label\"[^>]*>([^<]+)<");
-    private static final Pattern P_TOKEN = Pattern.compile("name=\"t\" value=\"([^\"]+)\"");
     private static final Pattern P_SRC1 = Pattern.compile("src:\\s*[\"']([^\"']+\\.(?:m3u8|mp4)[^\"']*)[\"']");
     private static final Pattern P_SRC2 = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+\\.(?:m3u8|mp4)[^\"]*)\"");
     private static final Pattern P_SRC3 = Pattern.compile("url\\s*:\\s*'([^']+\\.(?:m3u8|mp4)[^']*)'");
     private static final Pattern P_ANY = Pattern.compile("https?://[^\\s\"'<>]+\\.(?:m3u8|mp4)[^\\s\"'<>]*");
+    private static final Pattern P_TAG = Pattern.compile("<[^>]+>");
 
-    private OkHttpClient client;
+    private static SSLContext sslContext;
 
-    private synchronized OkHttpClient http() {
-        if (client != null) return client;
+    @Override
+    public void init(android.content.Context context) {
+    }
+
+    // ---------------- 网络 ----------------
+
+    private static synchronized SSLContext trustAll() {
+        if (sslContext != null) return sslContext;
         try {
-            TrustManager[] trustAll = new TrustManager[]{new X509TrustManager() {
+            TrustManager[] trust = new TrustManager[]{new X509TrustManager() {
                 @Override
                 public void checkClientTrusted(X509Certificate[] chain, String authType) {
                 }
@@ -77,49 +87,101 @@ public class Keke extends Spider {
                 }
             }};
             SSLContext context = SSLContext.getInstance("TLS");
-            context.init(null, trustAll, new SecureRandom());
-            client = new OkHttpClient.Builder()
-                    .connectTimeout(15, TimeUnit.SECONDS)
-                    .readTimeout(20, TimeUnit.SECONDS)
-                    .sslSocketFactory(context.getSocketFactory(), (X509TrustManager) trustAll[0])
-                    .hostnameVerifier(new HostnameVerifier() {
+            context.init(null, trust, new SecureRandom());
+            sslContext = context;
+        } catch (Exception ignored) {
+        }
+        return sslContext;
+    }
+
+    private String get(String url) {
+        HttpURLConnection conn = null;
+        try {            conn = (HttpURLConnection) new URL(url).openConnection();
+            if (conn instanceof HttpsURLConnection) {
+                SSLContext context = trustAll();
+                if (context != null) {
+                    ((HttpsURLConnection) conn).setSSLSocketFactory(context.getSocketFactory());
+                    ((HttpsURLConnection) conn).setHostnameVerifier(new HostnameVerifier() {
                         @Override
                         public boolean verify(String hostname, SSLSession session) {
                             return true;
                         }
-                    })
-                    .connectionSpecs(Arrays.asList(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
-                    .build();
-        } catch (Exception e) {
-            client = new OkHttpClient.Builder()
-                    .connectTimeout(15, TimeUnit.SECONDS)
-                    .readTimeout(20, TimeUnit.SECONDS)
-                    .build();
-        }
-        return client;
-    }
-
-    private Map<String, String> headers() {
-        Map<String, String> map = new HashMap<>();
-        map.put("User-Agent", UA);
-        map.put("Referer", SITE + "/");
-        map.put("Accept-Language", "zh-CN,zh;q=0.9");
-        return map;
-    }
-
-    private String get(String url) {
-        try {
-            Request.Builder builder = new Request.Builder().url(url);
-            for (Map.Entry<String, String> entry : headers().entrySet()) builder.header(entry.getKey(), entry.getValue());
-            Response response = http().newCall(builder.build()).execute();
+                    });
+                }
+            }
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(20000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Referer", SITE + "/");
+            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*");
+            conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9");
+            int code = conn.getResponseCode();
+            InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (is == null) return "";
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = is.read(buffer)) != -1) bos.write(buffer, 0, read);
+            is.close();
+            String charset = "UTF-8";
+            String contentType = conn.getContentType();
+            if (contentType != null) {
+                int idx = contentType.toLowerCase().indexOf("charset=");
+                if (idx >= 0) {
+                    charset = contentType.substring(idx + 8).trim();
+                    int end = charset.indexOf(';');
+                    if (end > 0) charset = charset.substring(0, end);
+                }
+            }
             try {
-                return response.body() == null ? "" : response.body().string();
-            } finally {
-                response.close();
+                String body = new String(bos.toByteArray(), charset);
+                android.util.Log.i("KekeSpider", "GET " + url + " code=" + code + " len=" + body.length());
+                return body;
+            } catch (Exception e) {
+                return new String(bos.toByteArray(), "UTF-8");
             }
         } catch (Exception e) {
+            android.util.Log.i("KekeSpider", "GET " + url + " ERROR " + e.getClass().getSimpleName() + ": " + e.getMessage());
             return "";
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {
+                }
+            }
         }
+    }
+
+    // ---------------- 工具 ----------------
+
+    private String strip(String html) {
+        if (html == null) return "";
+        String text = P_TAG.matcher(html).replaceAll(" ");
+        text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&quot;", "\"")
+                .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">");
+        return text.replaceAll("\\s+", " ").trim();
+    }
+
+    private List<String> blocks(String html, String marker) {
+        List<String> list = new ArrayList<>();
+        if (html == null || html.isEmpty()) return list;
+        int index = 0;
+        while (true) {
+            int start = html.indexOf(marker, index);
+            if (start < 0) break;
+            int next = html.indexOf(marker, start + marker.length());
+            if (next < 0) next = Math.min(html.length(), start + 4000);
+            list.add(html.substring(start, next));
+            index = next;
+        }
+        return list;
+    }
+
+    private String group(Pattern pattern, String text) {
+        Matcher matcher = pattern.matcher(text);
+        return matcher.find() ? matcher.group(1) : "";
     }
 
     private String getVid(String url) {
@@ -132,14 +194,68 @@ public class Keke extends Spider {
     }
 
     private String fixPic(String pic) {
-        if (pic == null) return "";
+        if (pic == null || pic.isEmpty()) return "";
+        if (pic.startsWith("//")) return "https:" + pic;
         if (pic.startsWith("/")) return RES_HOST + pic;
         return pic;
     }
 
-    @Override
-    public void init(android.content.Context context) {
+    private String join(List<String> list, String sep) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append(sep);
+            sb.append(list.get(i));
+        }
+        return sb.toString();
     }
+
+    private JSONObject item(String id, String name) throws Exception {
+        JSONObject object = new JSONObject();
+        object.put("type_id", id);
+        object.put("type_name", name);
+        return object;
+    }
+
+    // ---------------- 解析 ----------------
+
+    private JSONArray parseList(String html) throws Exception {
+        JSONArray list = new JSONArray();
+        for (String block : blocks(html, "class=\"module-item\"")) {
+            String href = group(P_HREF, block);
+            String vid = getVid(href);
+            if (vid.isEmpty()) continue;
+
+            String title = "";
+            Matcher tm = P_TITLE_ITEM.matcher(block);
+            while (tm.find()) {
+                String text = tm.group(1).trim();
+                if (!text.isEmpty() && !text.contains("kekys.com")) {
+                    title = text;
+                    break;
+                }
+            }
+            if (title.isEmpty()) continue;
+
+            String pic = "";
+            Matcher pm = P_DATA_ORIGIN.matcher(block);
+            while (pm.find()) {
+                String src = pm.group(1);
+                if (src.isEmpty() || src.contains("placeholder") || src.contains("noneCoverImg")) continue;
+                pic = fixPic(src);
+                break;
+            }
+
+            JSONObject vod = new JSONObject();
+            vod.put("vod_id", vid);
+            vod.put("vod_name", title);
+            vod.put("vod_pic", pic);
+            vod.put("vod_remarks", group(P_NOTE, block).trim());
+            list.put(vod);
+        }
+        return list;
+    }
+
+    // ---------------- 接口 ----------------
 
     @Override
     public String homeContent(boolean filter) throws Exception {
@@ -150,8 +266,7 @@ public class Keke extends Spider {
         classes.put(item("4", "综艺纪录"));
         classes.put(item("6", "短剧"));
 
-        Document doc = Jsoup.parse(get(SITE + "/channel/1.html"));
-        JSONArray list = parseList(doc.select(".module-item"));
+        JSONArray list = parseList(get(SITE + "/channel/1.html"));
         JSONArray cut = new JSONArray();
         for (int i = 0; i < list.length() && i < 24; i++) cut.put(list.getJSONObject(i));
 
@@ -161,56 +276,6 @@ public class Keke extends Spider {
         return result.toString();
     }
 
-    private JSONObject item(String id, String name) throws Exception {
-        JSONObject object = new JSONObject();
-        object.put("type_id", id);
-        object.put("type_name", name);
-        return object;
-    }
-
-    private JSONArray parseList(Elements items) throws Exception {
-        JSONArray list = new JSONArray();
-        if (items == null) return list;
-        for (Element item : items) {
-            Element a = item.selectFirst("a.v-item");
-            String href = a == null ? "" : a.attr("href");
-            String vid = getVid(href);
-            if (vid.isEmpty()) continue;
-
-            String title = "";
-            for (Element t : item.select(".v-item-title")) {
-                String text = t.text().trim();
-                if (!text.isEmpty() && !text.equals("可可影视-kekys.com")) {
-                    title = text;
-                    break;
-                }
-            }
-            if (title.isEmpty()) continue;
-
-            String pic = "";
-            for (Element img : item.select("img")) {
-                String src = img.attr("data-original");
-                if (src.isEmpty()) src = img.attr("src");
-                if (!src.isEmpty() && !src.contains("placeholder") && !src.contains("logo_placeholder")) {
-                    pic = fixPic(src);
-                    break;
-                }
-            }
-
-            String note = "";
-            Element bottom = item.selectFirst(".v-item-bottom span");
-            if (bottom != null) note = bottom.text().trim();
-
-            JSONObject vod = new JSONObject();
-            vod.put("vod_id", vid);
-            vod.put("vod_name", title);
-            vod.put("vod_pic", pic);
-            vod.put("vod_remarks", note);
-            list.put(vod);
-        }
-        return list;
-    }
-
     @Override
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) throws Exception {
         int page = 1;
@@ -218,8 +283,7 @@ public class Keke extends Spider {
             page = Integer.parseInt(pg);
         } catch (Exception ignored) {
         }
-        Document doc = Jsoup.parse(get(SITE + "/channel/" + tid + ".html?page=" + page));
-        JSONArray list = parseList(doc.select(".module-item"));
+        JSONArray list = parseList(get(SITE + "/channel/" + tid + ".html?page=" + page));
 
         JSONObject result = new JSONObject();
         result.put("page", page);
@@ -238,7 +302,7 @@ public class Keke extends Spider {
         if (html.isEmpty()) return emptyDetail();
 
         String name = "";
-        Matcher m = P_TITLE.matcher(html);
+        Matcher m = P_PAGE_TITLE.matcher(html);
         if (m.find()) {
             name = m.group(1);
             int idx = name.indexOf('-');
@@ -246,18 +310,20 @@ public class Keke extends Spider {
             name = name.trim();
         }
 
-        String pic = "";
-        m = P_OG_IMG.matcher(html);
-        if (m.find()) pic = fixPic(m.group(1));
+        String pic = group(P_OG_IMG, html);
+        if (pic.isEmpty()) pic = group(P_OG_IMG2, html);
         if (pic.isEmpty()) {
-            Element poster = Jsoup.parse(html).selectFirst("img[data-original]");
-            if (poster != null) pic = fixPic(poster.attr("data-original"));
-            if (pic.isEmpty() && poster != null) pic = fixPic(poster.attr("src"));
+            Matcher pm = P_DATA_ORIGIN.matcher(html);
+            while (pm.find()) {
+                String src = pm.group(1);
+                if (src.isEmpty() || src.contains("placeholder")) continue;
+                pic = src;
+                break;
+            }
         }
+        pic = fixPic(pic);
 
-        String desc = "";
-        m = P_DESC.matcher(html);
-        if (m.find()) desc = m.group(1).trim();
+        String desc = strip(group(P_DESC, html));
 
         LinkedHashMap<String, List<String>> episodes = new LinkedHashMap<>();
         Matcher ep = P_EP1.matcher(html);
@@ -270,7 +336,7 @@ public class Keke extends Spider {
             do {
                 String href = ep.group(1);
                 String sid = ep.group(2);
-                String text = Jsoup.parse(ep.group(4)).text().trim();
+                String text = strip(ep.group(4));
                 if (text.isEmpty()) continue;
                 List<String> items = episodes.get(sid);
                 if (items == null) {
@@ -297,12 +363,7 @@ public class Keke extends Spider {
             if ("4K".equals(lineName)) continue;
             if (entry.getValue().isEmpty()) continue;
             from.add(lineName);
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < entry.getValue().size(); i++) {
-                if (i > 0) sb.append("#");
-                sb.append(entry.getValue().get(i));
-            }
-            url.add(sb.toString());
+            url.add(join(entry.getValue(), "#"));
         }
 
         JSONObject vod = new JSONObject();
@@ -327,33 +388,16 @@ public class Keke extends Spider {
         return result.toString();
     }
 
-    private String join(List<String> list, String sep) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < list.size(); i++) {
-            if (i > 0) sb.append(sep);
-            sb.append(list.get(i));
-        }
-        return sb.toString();
-    }
-
-    private String firstGroup(Pattern pattern, String text) {
-        Matcher matcher = pattern.matcher(text);
-        return matcher.find() ? matcher.group(1) : "";
-    }
-
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) throws Exception {
         String playUrl = id.startsWith("http") ? id : SITE + id;
         String html = get(playUrl);
         String videoUrl = "";
         if (!html.isEmpty()) {
-            videoUrl = firstGroup(P_SRC1, html);
-            if (videoUrl.isEmpty()) videoUrl = firstGroup(P_SRC2, html);
-            if (videoUrl.isEmpty()) videoUrl = firstGroup(P_SRC3, html);
-            if (videoUrl.isEmpty()) {
-                Matcher any = P_ANY.matcher(html);
-                if (any.find()) videoUrl = any.group();
-            }
+            videoUrl = group(P_SRC1, html);
+            if (videoUrl.isEmpty()) videoUrl = group(P_SRC2, html);
+            if (videoUrl.isEmpty()) videoUrl = group(P_SRC3, html);
+            if (videoUrl.isEmpty()) videoUrl = group(P_ANY, html);
         }
 
         JSONObject header = new JSONObject();
@@ -364,12 +408,11 @@ public class Keke extends Spider {
         if (!videoUrl.isEmpty()) {
             result.put("parse", 0);
             result.put("url", videoUrl);
-            result.put("header", header);
         } else {
             result.put("parse", 1);
             result.put("url", playUrl);
-            result.put("header", header);
         }
+        result.put("header", header);
         result.put("jx", 0);
         return result.toString();
     }
@@ -378,39 +421,29 @@ public class Keke extends Spider {
     public String searchContent(String key, boolean quick) throws Exception {
         String keyword = URLEncoder.encode(key, "UTF-8").replace("+", "%20");
         String html = get(SITE + "/search?k=" + keyword);
-        Matcher tm = P_TOKEN.matcher(html);
-        if (tm.find()) {
-            String token = tm.group(1);
+        String token = group(P_TOKEN, html);
+        if (!token.isEmpty()) {
             html = get(SITE + "/search?k=" + keyword + "&t=" + URLEncoder.encode(token, "UTF-8"));
         }
 
         JSONArray list = new JSONArray();
-        Document doc = Jsoup.parse(html);
-        for (Element item : doc.select(".search-result-item")) {
-            String href = item.attr("href");
+        for (String block : blocks(html, "class=\"search-result-item\"")) {
+            String href = group(P_HREF, block);
             String vid = getVid(href);
             if (vid.isEmpty()) continue;
 
-            String title = "";
-            Element titleEl = item.selectFirst(".title");
-            if (titleEl != null) title = titleEl.text().trim();
-            if (title.isEmpty()) {
-                Element img = item.selectFirst("img");
-                if (img != null) title = img.attr("alt").trim();
-                if (title.isEmpty() && img != null) title = img.attr("title").trim();
-            }
+            String title = group(P_TITLE_SEARCH, block).trim();
+            if (title.isEmpty()) continue;
 
             String pic = "";
-            for (Element img : item.select("img")) {
-                String src = img.attr("data-original");
-                if (src.isEmpty()) src = img.attr("src");
-                if (!src.isEmpty() && !src.contains("placeholder") && !src.contains("logo_placeholder")) {
-                    pic = fixPic(src);
-                    break;
-                }
+            Matcher pm = P_DATA_ORIGIN.matcher(block);
+            while (pm.find()) {
+                String src = pm.group(1);
+                if (src.isEmpty() || src.contains("placeholder")) continue;
+                pic = fixPic(src);
+                break;
             }
 
-            if (title.isEmpty()) continue;
             JSONObject vod = new JSONObject();
             vod.put("vod_id", vid);
             vod.put("vod_name", title);
