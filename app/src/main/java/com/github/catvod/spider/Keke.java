@@ -179,6 +179,28 @@ public class Keke extends Spider {
         return list;
     }
 
+    /**
+     * 按 class 标记切块，但把块起点前移到外层的 &lt;a ...&gt; 开始标签。
+     * 搜索结果里 href 写在 class 之前（&lt;a href="/detail/1.html" class="search-result-item"&gt;），
+     * 直接按标记切会把上一项的 href 配给下一项，导致点第 1 条打开第 2 条的内容。
+     */
+    private List<String> anchorBlocks(String html, String marker) {
+        List<String> list = new ArrayList<>();
+        if (html == null || html.isEmpty()) return list;
+        int index = 0;
+        while (true) {
+            int start = html.indexOf(marker, index);
+            if (start < 0) break;
+            int tagStart = html.lastIndexOf("<a", start);
+            if (tagStart < 0) tagStart = start;
+            int next = html.indexOf(marker, start + marker.length());
+            int end = next < 0 ? Math.min(html.length(), start + 4000) : next;
+            list.add(html.substring(tagStart, end));
+            index = end;
+        }
+        return list;
+    }
+
     private String group(Pattern pattern, String text) {
         Matcher matcher = pattern.matcher(text);
         return matcher.find() ? matcher.group(1) : "";
@@ -427,7 +449,7 @@ public class Keke extends Spider {
         }
 
         JSONArray list = new JSONArray();
-        for (String block : blocks(html, "class=\"search-result-item\"")) {
+        for (String block : anchorBlocks(html, "class=\"search-result-item\"")) {
             String href = group(P_HREF, block);
             String vid = getVid(href);
             if (vid.isEmpty()) continue;
