@@ -1,5 +1,5 @@
 {
-	"spider": "./jar/custom_spider.jar;md5;f5384b26c57db18e9db019162311618f",
+	"spider": "./jar/custom_spider.jar;md5;c203ea267c6cbfb6b71f431a90609b1b",
 	"wallpaper": "http://lcjly.cn/tupian",
 	"sites": [
 		{"key": "NongMin","name": "👩‍🌾农民","type": 3,"api": "csp_NongMin","searchable": 1,"filterable": 1},
@@ -16,6 +16,7 @@
 		{"key": "枫叶影院", "name": "🐬枫叶影院┃py", "type": 3, "api": "./py/枫叶影院.py","searchable":1,"quickSearch":1,"filterable":1, "changeable": 0},
 		{"key": "yl","name": "🐬永乐视频┃py","type": 3,"api": "./py/永乐视频.py","searchable":1,"quickSearch":1,"filterable":1},
 		{"key": "mtyy","name": "🐬麦田影院┃py","type": 3,"api": "./py/麦田影院.py","searchable":1,"quickSearch":1,"filterable":1},
+	{"key": "MaiTian","name": "🌾麦田影院┃JAR","type": 3,"api": "csp_MaiTian","searchable":1,"quickSearch":1,"filterable":1},
 		{"key": "xhvm","name": "🐬骚火影视┃py","type": 3,"api": "./py/骚火影视.py","searchable":1,"quickSearch":1,"filterable":1},
 		{"key": "ayf","name": "🐬爱壹帆影视┃py","type": 3,"api": "./py/爱壹帆.py","searchable":1,"quickSearch":1,"filterable":1},
 		{"key": "456dy","name": "🐬456电影网┃py","type": 3,"api": "./py/456电影网.py","searchable":1,"quickSearch":1,"filterable":1},
