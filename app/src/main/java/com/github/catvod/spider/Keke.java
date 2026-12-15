@@ -6,8 +6,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.Socket;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.security.SecureRandom;
@@ -24,6 +27,8 @@ import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
@@ -94,13 +99,78 @@ public class Keke extends Spider {
         return sslContext;
     }
 
+    /**
+     * Android 4.4(API19) 的 TLSv1.2 是「支持但默认不启用」（API20 起才默认开），
+     * 而本站在 2026-12 实测只握手 TLSv1.2（TLS1.0/1.1/1.3 均失败），
+     * 所以必须把 socket 的启用协议显式改成「全部 TLS」（剔除 SSLv3），
+     * 否则 4.4 盒子会直接收不到数据。
+     */
+    private static SSLSocketFactory tls12Factory(final SSLSocketFactory base) {
+        return new SSLSocketFactory() {
+            private Socket tune(Socket s) {
+                if (s instanceof SSLSocket) {
+                    SSLSocket ss = (SSLSocket) s;
+                    try {
+                        List<String> list = new ArrayList<>();
+                        for (String p : ss.getSupportedProtocols()) {
+                            if (p != null && p.toUpperCase().startsWith("TLS")) list.add(p);
+                        }
+                        if (!list.isEmpty()) ss.setEnabledProtocols(list.toArray(new String[0]));
+                    } catch (Throwable ignored) {
+                    }
+                }
+                return s;
+            }
+
+            @Override
+            public String[] getDefaultCipherSuites() {
+                return base.getDefaultCipherSuites();
+            }
+
+            @Override
+            public String[] getSupportedCipherSuites() {
+                return base.getSupportedCipherSuites();
+            }
+
+            @Override
+            public Socket createSocket() throws IOException {
+                return tune(base.createSocket());
+            }
+
+            @Override
+            public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
+                return tune(base.createSocket(s, host, port, autoClose));
+            }
+
+            @Override
+            public Socket createSocket(String host, int port) throws IOException {
+                return tune(base.createSocket(host, port));
+            }
+
+            @Override
+            public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
+                return tune(base.createSocket(host, port, localHost, localPort));
+            }
+
+            @Override
+            public Socket createSocket(InetAddress host, int port) throws IOException {
+                return tune(base.createSocket(host, port));
+            }
+
+            @Override
+            public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+                return tune(base.createSocket(address, port, localAddress, localPort));
+            }
+        };
+    }
+
     private String get(String url) {
         HttpURLConnection conn = null;
         try {            conn = (HttpURLConnection) new URL(url).openConnection();
             if (conn instanceof HttpsURLConnection) {
                 SSLContext context = trustAll();
                 if (context != null) {
-                    ((HttpsURLConnection) conn).setSSLSocketFactory(context.getSocketFactory());
+                    ((HttpsURLConnection) conn).setSSLSocketFactory(tls12Factory(context.getSocketFactory()));
                     ((HttpsURLConnection) conn).setHostnameVerifier(new HostnameVerifier() {
                         @Override
                         public boolean verify(String hostname, SSLSession session) {
