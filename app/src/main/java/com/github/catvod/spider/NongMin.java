@@ -187,24 +187,28 @@ public class NongMin extends Spider {
 
             Element tabBox = doc.selectFirst("#leftTabBox");
             if (tabBox != null) {
-                Elements tabs = tabBox.select("ul li");
-                for (Element tab : tabs) {
-                    playFrom.add(tab.text());
-                }
-
                 Elements numLists = tabBox.select(".numList");
-                for (Element numList : numLists) {
-                    Elements liItems = numList.select("li");
+
+                // 线路名只能取 .hd 里的标题 li。
+                // 注意：不能用 tabBox.select("ul li")，那会把每个 .numList 下的集数 li 也当成线路，
+                // 导致 play_from 条目数远多于 play_url，界面集数错位成 第01集/2/3/第02集/5/6…
+                Elements tabs = tabBox.select(".hd > ul > li");
+
+                for (int i = 0; i < numLists.size(); i++) {
+                    String fromName = i < tabs.size() ? tabs.get(i).text().trim() : "";
+                    if (TextUtils.isEmpty(fromName)) fromName = numLists.get(i).id();
+                    if (TextUtils.isEmpty(fromName)) fromName = "线路" + (i + 1);
+                    playFrom.add(fromName);
+
+                    Elements liItems = numLists.get(i).select("li");
                     List<String> episodes = new ArrayList<>();
-                    // 反转顺序
-                    for (int i = liItems.size() - 1; i >= 0; i--) {
-                        Element ep = liItems.get(i);
-                        Element aTag = ep.selectFirst("a");
-                        if (aTag != null) {
-                            // id 尾部附带集名，播放时用它精确匹配 mac_url 里的分集
-                            String epName = aTag.text().trim();
-                            episodes.add(epName + "$" + host + aTag.attr("href") + "##" + epName);
-                        }
+                    // 站内集数是倒序，反转成正序
+                    for (int j = liItems.size() - 1; j >= 0; j--) {
+                        Element aTag = liItems.get(j).selectFirst("a");
+                        if (aTag == null) continue;
+                        // id 尾部附带集名（用 | 分隔；不能用 #，那是剧集分隔符，会把一集拆成三条）
+                        String epName = aTag.text().trim();
+                        episodes.add(epName + "$" + host + aTag.attr("href") + "|" + epName);
                     }
                     playUrls.add(TextUtils.join("#", episodes));
                 }
@@ -289,13 +293,13 @@ public class NongMin extends Spider {
             // 播放页直接解析：站点在播放页内嵌 var mac_url='集名$直链'，不需要嗅探
             // （旧逻辑走 parse=1 让播放器 WebView 嗅探，Android 4.4 的 WebView 嗅探不到，只能拿到"保护正版"占位片）
             if (id != null && id.contains("/vod-play-id-")) {
-                // detail 里 id 形如：播放页URL##集名
+                // detail 里 id 形如：播放页URL|集名
                 String pageUrl = id;
                 String epName = "";
-                int sep = id.indexOf("##");
+                int sep = id.indexOf('|');
                 if (sep > 0) {
                     pageUrl = id.substring(0, sep);
-                    epName = id.substring(sep + 2).trim();
+                    epName = id.substring(sep + 1).trim();
                 }
                 Map<String, String> playHeaders = new HashMap<>(headers);
                 playHeaders.put("Referer", host + "/");
