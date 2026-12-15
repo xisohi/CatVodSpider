@@ -201,7 +201,9 @@ public class NongMin extends Spider {
                         Element ep = liItems.get(i);
                         Element aTag = ep.selectFirst("a");
                         if (aTag != null) {
-                            episodes.add(aTag.text() + "$" + host + aTag.attr("href"));
+                            // id 尾部附带集名，播放时用它精确匹配 mac_url 里的分集
+                            String epName = aTag.text().trim();
+                            episodes.add(epName + "$" + host + aTag.attr("href") + "##" + epName);
                         }
                     }
                     playUrls.add(TextUtils.join("#", episodes));
@@ -284,6 +286,29 @@ public class NongMin extends Spider {
         JSONObject result = new JSONObject();
 
         try {
+            // 播放页直接解析：站点在播放页内嵌 var mac_url='集名$直链'，不需要嗅探
+            // （旧逻辑走 parse=1 让播放器 WebView 嗅探，Android 4.4 的 WebView 嗅探不到，只能拿到"保护正版"占位片）
+            if (id != null && id.contains("/vod-play-id-")) {
+                // detail 里 id 形如：播放页URL##集名
+                String pageUrl = id;
+                String epName = "";
+                int sep = id.indexOf("##");
+                if (sep > 0) {
+                    pageUrl = id.substring(0, sep);
+                    epName = id.substring(sep + 2).trim();
+                }
+                Map<String, String> playHeaders = new HashMap<>(headers);
+                playHeaders.put("Referer", host + "/");
+                String playHtml = OkHttp.string(pageUrl, playHeaders);
+                String playUrl = parseMacUrl(playHtml, epName, pageUrl);
+                if (!TextUtils.isEmpty(playUrl)) {
+                    result.put("parse", 0);
+                    result.put("url", playUrl);
+                    result.put("header", new JSONObject(playHeaders));
+                    return result.toString();
+                }
+            }
+
             if (id.contains("@")) {
                 String[] parts = id.split("@");
                 if (parts[0].isEmpty()) {
@@ -365,6 +390,63 @@ public class NongMin extends Spider {
             e.printStackTrace();
             return new Object[]{500, "text/plain", e.getMessage().getBytes()};
         }
+    }
+
+    /**
+     * 从播放页 HTML 中取直链。
+     * 关键点：mac_url 里是"整季所有集"用 # 拼接，且每一集页面拿到的都是同一串，
+     * 所以必须按集名（优先）或 -num-N 序号挑出当前这一集，不能取第一条。
+     * 形如：mac_url='第01集$https://a/index.m3u8#第02集$https://b/index.m3u8'
+     */
+    private String parseMacUrl(String html, String epName, String pageUrl) {
+        if (TextUtils.isEmpty(html)) return "";
+        Matcher m = Pattern.compile("mac_url\\s*=\\s*'([^']*)'").matcher(html);
+        if (!m.find()) {
+            m = Pattern.compile("mac_url\\s*=\\s*\"([^\"]*)\"").matcher(html);
+            if (!m.find()) return "";
+        }
+        String raw = m.group(1).trim();
+        if (raw.isEmpty()) return "";
+
+        List<String> names = new ArrayList<>();
+        List<String> urls = new ArrayList<>();
+        for (String item : raw.split("#")) {
+            item = item.trim();
+            if (item.isEmpty()) continue;
+            int idx = item.indexOf('$');
+            String name = idx >= 0 ? item.substring(0, idx).trim() : "";
+            String u = idx >= 0 ? item.substring(idx + 1) : item;
+            u = u.replace("&amp;", "&").trim();
+            if (u.isEmpty()) continue;
+            if (u.startsWith("//")) u = "https:" + u;
+            else if (u.startsWith("/")) u = host + u;
+            if (!u.startsWith("http")) continue;
+            names.add(name);
+            urls.add(u);
+        }
+        if (urls.isEmpty()) return "";
+        if (urls.size() == 1) return urls.get(0);
+
+        // 1) 按集名精确匹配
+        if (!TextUtils.isEmpty(epName)) {
+            for (int i = 0; i < names.size(); i++) {
+                if (epName.equals(names.get(i))) return urls.get(i);
+            }
+            for (int i = 0; i < names.size(); i++) {
+                String n = names.get(i);
+                if (!n.isEmpty() && (n.endsWith(epName) || n.contains(epName) || epName.contains(n))) return urls.get(i);
+            }
+        }
+        // 2) 按播放页 URL 里的 -num-N 序号（1 起）
+        Matcher numMatcher = Pattern.compile("-num-(\\d+)\\.html").matcher(pageUrl == null ? "" : pageUrl);
+        if (numMatcher.find()) {
+            try {
+                int num = Integer.parseInt(numMatcher.group(1));
+                if (num >= 1 && num <= urls.size()) return urls.get(num - 1);
+            } catch (Exception ignored) {
+            }
+        }
+        return urls.get(0);
     }
 
     // ========== 工具方法 ==========
