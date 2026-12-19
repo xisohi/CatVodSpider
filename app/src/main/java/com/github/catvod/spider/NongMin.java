@@ -243,6 +243,7 @@ public class NongMin extends Spider {
         JSONObject result = new JSONObject();
         JSONArray videos = new JSONArray();
 
+        // 1) 站点自带搜索（模板正常时最准）
         try {
             String url = host + "/index.php?m=vod-search";
             Map<String, String> data = new HashMap<>();
@@ -252,36 +253,124 @@ public class NongMin extends Spider {
             OkResult okResult = OkHttp.post(url, data, headers);
             if (okResult.getCode() == 200) {
                 String html = okResult.getBody();
-                Document doc = Jsoup.parse(html);
-                Elements items = doc.select("#data_list li");
-                for (Element item : items) {
-                    Element aTag = item.selectFirst("a");
-                    if (aTag == null) continue;
+                // 站方 wap3 模板丢了 vod_search.html，异常时只回一行"缺少文件：…"，不能用
+                if (!TextUtils.isEmpty(html) && html.contains("data_list")) {
+                    Document doc = Jsoup.parse(html);
+                    Elements items = doc.select("#data_list li");
+                    for (Element item : items) {
+                        Element aTag = item.selectFirst("a");
+                        if (aTag == null) continue;
 
-                    Element img = item.selectFirst(".lazyload");
-                    String picUrl = img != null ? img.attr("data-src") : "";
-                    if (!TextUtils.isEmpty(picUrl) && picUrl.contains("pic.lzzypic.com")) {
-                        picUrl = picUrl.replace("https://pic.lzzypic.com", "https://img.lzzyimg.com");
+                        Element img = item.selectFirst(".lazyload");
+                        String picUrl = img != null ? img.attr("data-src") : "";
+                        if (!TextUtils.isEmpty(picUrl) && picUrl.contains("pic.lzzypic.com")) {
+                            picUrl = picUrl.replace("https://pic.lzzypic.com", "https://img.lzzyimg.com");
+                        }
+
+                        Element title = item.selectFirst(".sTit");
+                        Elements des = item.select(".sDes");
+                        String remark = des.size() > 0 ? des.last().text() : "";
+
+                        JSONObject vod = new JSONObject();
+                        vod.put("vod_id", host + aTag.attr("href"));
+                        vod.put("vod_name", title != null ? title.text() : "");
+                        vod.put("vod_pic", picUrl);
+                        vod.put("vod_remarks", remark);
+                        videos.put(vod);
                     }
-
-                    Element title = item.selectFirst(".sTit");
-                    Elements des = item.select(".sDes");
-                    String remark = des.size() > 0 ? des.last().text() : "";
-
-                    JSONObject vod = new JSONObject();
-                    vod.put("vod_id", host + aTag.attr("href"));
-                    vod.put("vod_name", title != null ? title.text() : "");
-                    vod.put("vod_pic", picUrl);
-                    vod.put("vod_remarks", remark);
-                    videos.put(vod);
                 }
             }
         } catch (Exception e) {
             e.printStackTrace();
         }
 
+        // 2) 兜底：站点搜索已坏时，抓全站索引页 /vod-map.html + 首页，本地按片名过滤
+        if (videos.length() == 0) {
+            List<String> seen = new ArrayList<>();
+            Map<String, JSONObject> hits = new LinkedHashMap<>();
+            try {
+                Document mapDoc = Jsoup.parse(OkHttp.string(host + "/vod-map.html", headers));
+                for (Element li : mapDoc.select("div.map li")) {
+                    Element a = li.selectFirst("a");
+                    if (a == null) continue;
+                    String name = a.text().trim();
+                    String href = a.attr("href");
+                    if (name.isEmpty() || !href.contains("/vod-detail-id-")) continue;
+                    if (!name.toLowerCase().contains(key.toLowerCase())) continue;
+                    if (seen.contains(href)) continue;
+                    seen.add(href);
+                    Element span = li.selectFirst("span");
+                    JSONObject vod = new JSONObject();
+                    vod.put("vod_id", host + href);
+                    vod.put("vod_name", name);
+                    vod.put("vod_pic", "");
+                    vod.put("vod_remarks", span != null ? span.text().trim() : "");
+                    hits.put(href, vod);
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            try {
+                // 索引页只收了一部分老片，再抓各分类第一页补上最新内容
+                String[] listUrls = {
+                        host + "/vod-list-id-1-pg-1.html",   // 电影
+                        host + "/vod-list-id-2-pg-1.html",   // 电视剧
+                        host + "/vod-list-id-12-pg-1.html",  // 国产剧
+                        host + "/vod-list-id-3-pg-1.html",   // 综艺
+                        host + "/vod-list-id-4-pg-1.html",   // 动漫
+                        host + "/vod-list-id-26-pg-1.html"   // 短剧
+                };
+                for (String listUrl : listUrls) {
+                    try {
+                        Document listDoc = Jsoup.parse(OkHttp.string(listUrl, headers));
+                        for (Element item : listDoc.select(".globalPicList li")) {
+                            Element a = item.selectFirst("a");
+                            Element title = item.selectFirst(".sTit");
+                            if (a == null || title == null) continue;
+                            String href = a.attr("href");
+                            if (!href.contains("/vod-detail-id-")) continue;
+                            String name = title.text().trim();
+                            if (!name.toLowerCase().contains(key.toLowerCase())) continue;
+
+                            Element img = item.selectFirst("img");
+                            String picUrl = "";
+                            if (img != null) {
+                                picUrl = img.attr("data-echo");
+                                if (TextUtils.isEmpty(picUrl)) picUrl = img.attr("data-src");
+                                if (TextUtils.isEmpty(picUrl)) picUrl = img.attr("src");
+                            }
+                            // 索引页没封面的，用分类页的海报补上
+                            if (hits.containsKey(href)) {
+                                JSONObject exist = hits.get(href);
+                                if (TextUtils.isEmpty(exist.optString("vod_pic")) && !TextUtils.isEmpty(picUrl)) {
+                                    exist.put("vod_pic", picUrl);
+                                }
+                                continue;
+                            }
+                            seen.add(href);
+                            Element remark = item.selectFirst(".sBottom");
+
+                            JSONObject vod = new JSONObject();
+                            vod.put("vod_id", host + href);
+                            vod.put("vod_name", name);
+                            vod.put("vod_pic", picUrl);
+                            vod.put("vod_remarks", remark != null ? remark.text() : "");
+                            hits.put(href, vod);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+
+            for (JSONObject vod : hits.values()) {
+                videos.put(vod);
+            }
+        }
+
         result.put("list", videos);
-        result.put("page", Integer.parseInt(pg));
+        result.put("page", 1);
         return result.toString();
     }
 
