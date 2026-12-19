@@ -238,6 +238,12 @@ public class NongMin extends Spider {
         return result.toString();
     }
 
+    // 宿主搜索走的是两参数版本，必须重写；否则落到 Spider 基类默认实现，永远返回空
+    @Override
+    public String searchContent(String key, boolean quick) throws Exception {
+        return searchContent(key, quick, "1");
+    }
+
     @Override
     public String searchContent(String key, boolean quick, String pg) throws Exception {
         JSONObject result = new JSONObject();
@@ -368,7 +374,6 @@ public class NongMin extends Spider {
                 videos.put(vod);
             }
         }
-
         result.put("list", videos);
         result.put("page", 1);
         return result.toString();
