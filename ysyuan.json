@@ -1,7 +1,8 @@
 {
-	"spider": "./jar/custom_spider.jar;md5;5b1d1cfd78ee215c2843ffbe84a09638",
+	"spider": "./jar/custom_spider.jar;md5;18bdc20c663f64ba9d97ee96ea60e9e8",
 	"wallpaper": "http://lcjly.cn/tupian",
 	"sites": [
+		{"key": "HongGuo","name": "🍎红果短剧┃JAR","type": 3,"api": "csp_HongGuo","searchable": 1,"quickSearch": 1,"filterable": 1},
 		{"key": "NongMin","name": "👩‍🌾农民","type": 3,"api": "csp_NongMin","searchable": 1,"filterable": 1},
 		{"key": "Keke","name": "可可影视","type": 3,"api": "csp_Keke","searchable": 1,"filterable": 0},
 		{"key": "ReBo","name": "🦞热播APP","type": 3,"api": "csp_ReBo","searchable":1,"quickSearch":1,"filterable":1},
